@@ -255,14 +255,18 @@ function getAdvancingTeamsByCategory(
 ): Record<string, TeamStanding[]> {
   const advancingTeamsByCategory: Record<string, TeamStanding[]> = {};
 
-  Object.values(poolStandings).forEach(standings => {
+  Object.entries(poolStandings).forEach(([poolName, standings]) => {
     const poolAdvancers = teamsPerPool === 999 ? standings : standings.slice(0, teamsPerPool);
+    const inferredCategory = inferCategoryFromPoolName(poolName);
     
     // Group advancing teams by division and skill level
     poolAdvancers.forEach(team => {
       const teamInfo = teamLookup[team.teamId];
-      if (teamInfo?.division && teamInfo?.skill_level) {
-        const categoryKey = `${teamInfo.division}_${teamInfo.skill_level}`;
+      const division = teamInfo?.division || inferredCategory.division;
+      const skillLevel = teamInfo?.skill_level || inferredCategory.skillLevel;
+
+      if (division && skillLevel) {
+        const categoryKey = `${division}_${skillLevel}`;
         
         if (!advancingTeamsByCategory[categoryKey]) {
           advancingTeamsByCategory[categoryKey] = [];
@@ -301,6 +305,29 @@ function getAdvancingTeamsByCategory(
   });
 
   return advancingTeamsByCategory;
+}
+
+function inferCategoryFromPoolName(poolName: string): { division: string; skillLevel: string } {
+  const parts = poolName.split('-').filter(Boolean);
+
+  if (parts.length >= 3) {
+    return {
+      division: parts[0],
+      skillLevel: parts.slice(1, -1).join('-') || 'open'
+    };
+  }
+
+  if (parts.length === 2) {
+    return {
+      division: parts[0],
+      skillLevel: parts[1] || 'open'
+    };
+  }
+
+  return {
+    division: 'open',
+    skillLevel: parts[0] || 'open'
+  };
 }
 
 function generateBracketMatchesForCategory(

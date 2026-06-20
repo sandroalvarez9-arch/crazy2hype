@@ -81,6 +81,7 @@ interface BackupTeam {
   priority_order: number;
   players_count: number;
   contact_email: string | null;
+  captain_id: string;
   promoted_to_main: boolean;
 }
 
@@ -295,13 +296,21 @@ export default function TournamentManagement() {
       const backupTeam = backupTeams.find(t => t.id === backupTeamId);
       if (!backupTeam) return;
 
-      // Move backup team to main teams
+      if (backupTeam.promoted_to_main) {
+        toast({
+          title: "Already promoted",
+          description: `${backupTeam.name} has already been promoted to the main tournament.`,
+        });
+        return;
+      }
+
+      // Move backup team to main teams using the original backup captain
       const { error: insertError } = await supabase
         .from("teams")
         .insert({
           name: backupTeam.name,
           tournament_id: id,
-          captain_id: user?.id, // This should be the backup team's captain
+          captain_id: backupTeam.captain_id,
           contact_email: backupTeam.contact_email,
           players_count: backupTeam.players_count,
           check_in_status: 'pending',
