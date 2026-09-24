@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ArrowLeft, Calendar, MapPin, Users, Trophy, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Calendar, MapPin, Users, Trophy, ExternalLink, DollarSign, Clock, UserPlus } from 'lucide-react';
 import { format } from 'date-fns';
 import { formatSkillLevel, getSkillLevelBadgeVariant, type SkillLevel } from '@/utils/skillLevels';
 import ChampionshipBracketView from '@/components/ChampionshipBracketView';
@@ -20,6 +20,8 @@ interface Tournament {
   location: string;
   start_date: string;
   end_date: string;
+  registration_deadline?: string | null;
+  first_game_time?: string | null;
   tournament_format: string;
   skill_levels: string[];
   max_teams: number;
@@ -169,6 +171,9 @@ const TournamentPublicView = () => {
   const upcomingMatches = matches
     .filter(m => m.status === 'scheduled' && m.scheduled_time)
     .slice(0, 10);
+  const liveMatches = matches.filter(m => m.status === 'in_progress');
+  const spotsLeft = Math.max(0, tournament.max_teams - teams.length);
+  const canRegister = tournament.status === 'open' && (!tournament.registration_deadline || new Date() <= new Date(tournament.registration_deadline));
 
   return (
     <div className="min-h-screen bg-background">
@@ -196,6 +201,35 @@ const TournamentPublicView = () => {
       </header>
 
       <div className="container mx-auto px-4 py-6 max-w-7xl">
+        {/* Quick action / register card */}
+        <Card className="mb-6 border-primary/20 bg-primary/5">
+          <CardContent className="py-4">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div>
+                <div className="text-sm font-semibold text-foreground">
+                  {canRegister ? 'Browse first, register when ready.' : 'Tournament details and live updates.'}
+                </div>
+                <div className="text-sm text-muted-foreground mt-1">
+                  {spotsLeft} spots left
+                  {tournament.registration_deadline ? ` • Registration closes ${format(new Date(tournament.registration_deadline), 'MMM d, yyyy')}` : ''}
+                  {liveMatches.length > 0 ? ` • ${liveMatches.length} live match${liveMatches.length === 1 ? '' : 'es'} right now` : ''}
+                </div>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <Button variant="outline" onClick={() => navigate(`/tournament/${tournament.id}`)}>
+                  View full details
+                </Button>
+                {canRegister && (
+                  <Button onClick={() => navigate(`/tournament/${tournament.id}`)}>
+                    <UserPlus className="mr-2 h-4 w-4" />
+                    Register team
+                  </Button>
+                )}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Tournament Info Card */}
         <Card className="mb-6">
           <CardHeader>
@@ -205,6 +239,51 @@ const TournamentPublicView = () => {
             )}
           </CardHeader>
           <CardContent>
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-6">
+              <div className="rounded-xl border bg-background/40 p-4">
+                <div className="flex items-center gap-2 text-muted-foreground text-sm mb-1">
+                  <DollarSign className="h-4 w-4" />
+                  Entry fee
+                </div>
+                <div className="text-lg font-semibold">
+                  {tournament.entry_fee > 0 ? `$${tournament.entry_fee}/team` : 'Free entry'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border bg-background/40 p-4">
+                <div className="flex items-center gap-2 text-muted-foreground text-sm mb-1">
+                  <Users className="h-4 w-4" />
+                  Capacity
+                </div>
+                <div className="text-lg font-semibold">{teams.length}/{tournament.max_teams} teams</div>
+                <div className="text-xs text-muted-foreground mt-1">{spotsLeft} spots left</div>
+              </div>
+
+              <div className="rounded-xl border bg-background/40 p-4">
+                <div className="flex items-center gap-2 text-muted-foreground text-sm mb-1">
+                  <Clock className="h-4 w-4" />
+                  Registration
+                </div>
+                <div className="text-lg font-semibold">
+                  {tournament.registration_deadline ? format(new Date(tournament.registration_deadline), 'MMM d') : 'Open now'}
+                </div>
+                <div className="text-xs text-muted-foreground mt-1">
+                  {canRegister ? 'Still accepting teams' : 'Registration closed'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border bg-background/40 p-4">
+                <div className="flex items-center gap-2 text-muted-foreground text-sm mb-1">
+                  <Trophy className="h-4 w-4" />
+                  Team format
+                </div>
+                <div className="text-lg font-semibold">{tournament.players_per_team || 2} players/team</div>
+                <div className="text-xs text-muted-foreground mt-1 capitalize">
+                  {tournament.tournament_format?.replace('_', ' ')}
+                </div>
+              </div>
+            </div>
+
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-3">
                 <div className="flex items-start gap-2">
@@ -446,8 +525,23 @@ const TournamentPublicView = () => {
         </Tabs>
       </div>
 
+      {canRegister && isMobile && (
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+          <div className="container mx-auto px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold truncate">{tournament.title}</div>
+              <div className="text-xs text-muted-foreground">{spotsLeft} spots left • {tournament.entry_fee > 0 ? `$${tournament.entry_fee}/team` : 'Free entry'}</div>
+            </div>
+            <Button onClick={() => navigate(`/tournament/${tournament.id}`)} className="shrink-0">
+              <UserPlus className="mr-2 h-4 w-4" />
+              Register
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Footer */}
-      <footer className="border-t mt-12 py-6 bg-muted/30">
+      <footer className={`border-t mt-12 py-6 bg-muted/30 ${canRegister && isMobile ? 'pb-24' : ''}`}>
         <div className="container mx-auto px-4 text-center">
           <div className="flex items-center justify-center gap-2 mb-2">
             <img src={logo} alt="Block Nation" className="h-6 w-6" />

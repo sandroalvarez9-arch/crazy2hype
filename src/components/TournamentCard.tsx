@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { CalendarDays, MapPin } from 'lucide-react';
+import { CalendarDays, MapPin, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatSkillLevel } from '@/utils/skillLevels';
 
@@ -34,6 +34,7 @@ const getTeamCount = (t: Tournament) => {
 const TournamentCard = ({ tournament, featured = false, className = '' }: TournamentCardProps) => {
   const teamCount = getTeamCount(tournament);
   const fillPct = Math.min(100, Math.round((teamCount / Math.max(1, tournament.max_teams)) * 100));
+  const spotsLeft = Math.max(0, tournament.max_teams - teamCount);
 
   // Status pill: derive from fill + status
   let statusKey: 'live' | 'filling' | 'open' | 'full' = 'open';
@@ -67,10 +68,17 @@ const TournamentCard = ({ tournament, featured = false, className = '' }: Tourna
   });
 
   const skills = (tournament.skill_levels || []).slice(0, 3);
+  const registrationDeadline = tournament.registration_deadline
+    ? new Date(tournament.registration_deadline).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      })
+    : null;
+  const primaryHref = statusKey === 'live' ? `/tournament/${tournament.id}/live` : `/tournament/${tournament.id}`;
 
   return (
     <Link
-      to={`/tournament/${tournament.id}/live`}
+      to={primaryHref}
       className={`group block bg-surface-raised border border-border rounded-2xl p-5 transition-all duration-300 hover:border-white/20 hover:-translate-y-0.5 shadow-card animate-fade-in relative overflow-hidden ${
         featured ? 'ring-1 ring-primary/40' : ''
       } ${className}`}
@@ -114,6 +122,21 @@ const TournamentCard = ({ tournament, featured = false, className = '' }: Tourna
         </div>
       )}
 
+      {/* Quick facts */}
+      <div className="grid grid-cols-2 gap-2 mb-5 text-xs">
+        <div className="rounded-xl border border-white/5 bg-background/40 px-3 py-2">
+          <div className="text-muted-foreground uppercase tracking-wide mb-1">Spots left</div>
+          <div className="font-semibold text-foreground inline-flex items-center gap-1.5">
+            <Users className="h-3.5 w-3.5" />
+            {spotsLeft}
+          </div>
+        </div>
+        <div className="rounded-xl border border-white/5 bg-background/40 px-3 py-2">
+          <div className="text-muted-foreground uppercase tracking-wide mb-1">Deadline</div>
+          <div className="font-semibold text-foreground">{registrationDeadline || 'See details'}</div>
+        </div>
+      </div>
+
       {/* Fill bar */}
       <div className="mb-5">
         <div className="flex justify-between text-[11px] uppercase tracking-wider font-semibold mb-2">
@@ -146,7 +169,7 @@ const TournamentCard = ({ tournament, featured = false, className = '' }: Tourna
           size="sm"
           className="rounded-full bg-foreground text-background hover:bg-foreground/90 text-xs font-bold px-4"
         >
-          {statusKey === 'live' ? 'Watch' : statusKey === 'full' ? 'View' : 'Register'}
+          {statusKey === 'live' ? 'Watch live' : statusKey === 'full' ? 'View details' : 'View & register'}
         </Button>
       </div>
     </Link>
