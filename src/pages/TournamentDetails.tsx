@@ -16,7 +16,7 @@ import TeamCheckInDialog from '@/components/TeamCheckInDialog';
 import TeamEditDialog from '@/components/TeamEditDialog';
 import { TeamScheduleView } from '@/components/TeamScheduleView';
 import { useToast } from '@/hooks/use-toast';
-import { formatSkillLevel, getSkillLevelBadgeVariant } from '@/utils/skillLevels';
+import { formatSkillLevel, getSkillLevelBadgeVariant, type SkillLevel } from '@/utils/skillLevels';
 import { WeatherWidget } from '@/components/WeatherWidget';
 import { ConfirmationDialog } from '@/components/ConfirmationDialog';
 import { SMSNotificationSubscribe } from '@/components/SMSNotificationSubscribe';
@@ -69,13 +69,13 @@ interface Team {
   check_in_status: string;
   check_in_time: string | null;
   skill_level?: string;
-  captain: {
-    username: string;
-    first_name: string;
-    last_name: string;
-  };
-  contact_email: string;
-  contact_phone: string;
+  captain?: {
+    username?: string;
+    first_name?: string;
+    last_name?: string;
+  } | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
   total_wins: number;
   total_losses: number;
   total_tournaments_played: number;
@@ -116,7 +116,7 @@ const TournamentDetails = () => {
       fetchTeams();
       fetchMatches();
     }
-  }, [id]);
+  }, [id, user]);
 
   useEffect(() => {
     if (user) {
@@ -198,6 +198,38 @@ const TournamentDetails = () => {
 
   const fetchTournamentDetails = async () => {
     try {
+      if (!id) return;
+
+      if (!user) {
+        const { data: publicTournamentRows, error: publicError } = await supabase.rpc('get_public_tournaments');
+        if (publicError) throw publicError;
+
+        const publicTournament = (publicTournamentRows || []).find((row: any) => row.id === id);
+        if (!publicTournament) {
+          setTournament(null);
+          return;
+        }
+
+        setTournament({
+          ...publicTournament,
+          divisions: publicTournament.divisions as string[] | undefined,
+          skill_levels_by_division: publicTournament.skill_levels_by_division as Record<string, string[]> | null,
+          max_teams_per_skill_level: publicTournament.max_teams_per_skill_level as Record<string, number> | null,
+          max_teams_per_division_skill: publicTournament.max_teams_per_division_skill as Record<string, Record<string, number>> | null,
+          payment_instructions: null,
+          venmo_username: null,
+          paypal_email: null,
+          bank_details: null,
+          cashapp_info: null,
+          other_payment_methods: null,
+          organizer_id: publicTournament.organizer_id || '',
+          check_in_deadline: null,
+          bracket_version: 0,
+          allow_backup_teams: false,
+        } as Tournament);
+        return;
+      }
+
       const { data, error } = await supabase
         .from('tournaments')
         .select(`
@@ -221,6 +253,33 @@ const TournamentDetails = () => {
 
   const fetchTeams = async () => {
     try {
+      if (!id) return;
+
+      if (!user) {
+        const { data, error } = await supabase
+          .from('teams_public')
+          .select('*')
+          .eq('tournament_id', id)
+          .eq('is_registered', true)
+          .order('skill_level', { ascending: true })
+          .order('name', { ascending: true });
+
+        if (error) throw error;
+        const publicTeams = (data || []).map((team: any) => ({
+          ...team,
+          captain: null,
+          contact_email: null,
+          contact_phone: null,
+          total_wins: team.total_wins || 0,
+          total_losses: team.total_losses || 0,
+          total_tournaments_played: team.total_tournaments_played || 0,
+        })) as Team[];
+
+        setTeams(publicTeams);
+        setUserTeams([]);
+        return;
+      }
+
       const { data, error } = await supabase
         .from('teams')
         .select(`
@@ -232,13 +291,11 @@ const TournamentDetails = () => {
         .order('name', { ascending: true });
 
       if (error) throw error;
-      setTeams(data || []);
+      setTeams((data || []) as Team[]);
       
       // Fetch user's teams for check-in
-      if (user) {
-        const userTeamsData = data?.filter(team => team.captain_id === user.id) || [];
-        setUserTeams(userTeamsData);
-      }
+      const userTeamsData = (data || []).filter(team => team.captain_id === user.id) || [];
+      setUserTeams(userTeamsData as Team[]);
     } catch (error) {
       console.error('Error fetching teams:', error);
     } finally {
@@ -451,8 +508,11 @@ const TournamentDetails = () => {
   // Calculate registration status by skill level
   const getRegistrationStatusBySkillLevel = () => {
     const statusBySkillLevel: Record<string, { registered: number, max: number }> = {};
+    const skillLevelsToShow = tournament.skill_levels && tournament.skill_levels.length > 0
+      ? tournament.skill_levels
+      : Object.keys(tournament.max_teams_per_skill_level || {});
     
-    tournament.skill_levels.forEach(skillLevel => {
+    skillLevelsToShow.forEach(skillLevel => {
       const teamsInSkillLevel = registeredTeams.filter(team => team.skill_level === skillLevel).length;
       const maxTeamsForSkillLevel = tournament.max_teams_per_skill_level?.[skillLevel] || 0;
       statusBySkillLevel[skillLevel] = {
@@ -465,9 +525,11 @@ const TournamentDetails = () => {
   };
   
   const skillLevelStatus = getRegistrationStatusBySkillLevel();
-  const canRegister = new Date() < new Date(tournament.registration_deadline) && 
+  const hasRegistrationDeadline = Boolean(tournament.registration_deadline);
+  const canRegister = (!hasRegistrationDeadline || new Date() < new Date(tournament.registration_deadline)) && 
                      tournament.status === 'open';
   const isPastTournament = new Date() > new Date(tournament.end_date);
+  const primaryRegistrationLabel = user ? 'Register Your Team' : 'Sign in to register';
 
   // Extract skill levels - handle both direct skill_levels and skill_levels_by_division
   const getEffectiveSkillLevels = () => {
@@ -537,9 +599,9 @@ const TournamentDetails = () => {
           
           <div className="flex flex-col sm:flex-row gap-2 flex-wrap">
           <div className="flex flex-wrap gap-2">
-            {tournament.skill_levels.map((level) => (
-              <Badge key={level} variant={getSkillLevelBadgeVariant(level as any)}>
-                {formatSkillLevel(level as any)}
+            {effectiveSkillLevels.map((level) => (
+              <Badge key={level} variant={getSkillLevelBadgeVariant(level as SkillLevel)}>
+                {formatSkillLevel(level as SkillLevel)}
               </Badge>
             ))}
           </div>
@@ -659,12 +721,12 @@ const TournamentDetails = () => {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm text-muted-foreground mb-1">Teams</p>
                   <p className="font-medium text-sm md:text-base">{registeredTeams.length}/{tournament.max_teams}</p>
-                  {tournament.skill_levels.length > 1 && (
+                  {effectiveSkillLevels.length > 1 && (
                     <div className="flex flex-wrap gap-1 mt-2">
-                      {tournament.skill_levels.map(level => (
+                      {effectiveSkillLevels.map(level => (
                         <div key={level} className="inline-flex items-center gap-1">
-                          <Badge variant={getSkillLevelBadgeVariant(level as any)} className="text-xs shrink-0">
-                            {formatSkillLevel(level as any)}
+                          <Badge variant={getSkillLevelBadgeVariant(level as SkillLevel)} className="text-xs shrink-0">
+                            {formatSkillLevel(level as SkillLevel)}
                           </Badge>
                           <span className="text-xs whitespace-nowrap">{skillLevelStatus[level]?.registered || 0}/{skillLevelStatus[level]?.max || 0}</span>
                         </div>
@@ -695,15 +757,16 @@ const TournamentDetails = () => {
                   <p className="text-sm text-muted-foreground">
                     {registeredTeams.length}/{tournament.max_teams} teams registered
                     {tournament.entry_fee > 0 && ` • $${tournament.entry_fee} entry fee`}
+                    {!user && ' • sign in to finish registration'}
                   </p>
                 </div>
                 <Button 
                   size="lg"
                   className="gradient-primary hover:opacity-90 transition-opacity w-full sm:w-auto min-h-[48px]"
-                  onClick={() => setShowRegistrationDialog(true)}
+                  onClick={() => user ? setShowRegistrationDialog(true) : navigate('/auth')}
                 >
                   <UserPlus className="h-5 w-5 mr-2" />
-                  Register Your Team
+                  {primaryRegistrationLabel}
                 </Button>
               </div>
             </CardContent>
@@ -813,10 +876,10 @@ const TournamentDetails = () => {
               <Button 
                 size="sm" 
                 className="gradient-primary hover:opacity-90 transition-opacity"
-                onClick={() => setShowRegistrationDialog(true)}
+                onClick={() => user ? setShowRegistrationDialog(true) : navigate('/auth')}
               >
                 <UserPlus className="h-4 w-4 mr-2" />
-                Register Team
+                {user ? 'Register Team' : 'Sign in to register'}
               </Button>
             )}
           </div>
@@ -914,18 +977,20 @@ const TournamentDetails = () => {
                 </div>
                 <h3 className="text-lg font-semibold mb-2">No Teams Yet</h3>
                 <p className="text-muted-foreground mb-6 max-w-sm mx-auto">
-                  {canRegister && profile?.role === 'player' 
-                    ? 'Be the first to register your team for this tournament'
+                  {canRegister
+                    ? user
+                      ? 'Be the first to register your team for this tournament'
+                      : 'Sign in to register the first team for this tournament'
                     : 'Waiting for teams to register'}
                 </p>
-                {canRegister && profile?.role === 'player' && (
+                {canRegister && (
                   <Button 
                     size="lg"
                     className="gradient-primary hover:opacity-90"
-                    onClick={() => setShowRegistrationDialog(true)}
+                    onClick={() => user ? setShowRegistrationDialog(true) : navigate('/auth')}
                   >
                     <UserPlus className="h-5 w-5 mr-2" />
-                    Register Your Team
+                    {primaryRegistrationLabel}
                   </Button>
                 )}
               </CardContent>
