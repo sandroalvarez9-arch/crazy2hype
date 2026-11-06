@@ -351,11 +351,18 @@ function generateBracketMatchesForCategory(
   // Calculate number of rounds
   const totalRounds = Math.log2(bracketSize);
 
-  // Find the 3rd place team (first non-advancing team) to referee first round
-  const thirdPlaceTeam = findThirdPlaceTeamForCategory(poolStandings, advancingTeams, division, skillLevel, allTeamLookup);
+  // Find non-advancing teams in this category to use as early-round referees
+  const refereeCandidates = findRefereeCandidatesForCategory(poolStandings, advancingTeams, division, skillLevel, allTeamLookup);
 
-  // Generate first round matches with seeding and referee assignment
-  const firstRoundMatches = generateFirstRoundMatchesForCategory(advancingTeams, bracketSize, tournamentId, thirdPlaceTeam?.teamId || null, division, skillLevel);
+  // Generate first round matches with bracket-aware seeding and referee assignment
+  const firstRoundMatches = generateFirstRoundMatchesForCategory(
+    advancingTeams,
+    bracketSize,
+    tournamentId,
+    refereeCandidates.map(team => team.teamId),
+    division,
+    skillLevel
+  );
   matches.push(...firstRoundMatches);
 
   // Generate subsequent rounds (empty matches that will be filled as previous rounds complete)
@@ -390,18 +397,28 @@ function generateBracketMatchesForCategory(
   return matches;
 }
 
-function generateFirstRoundMatchesForCategory(teams: TeamStanding[], bracketSize: number, tournamentId: string, refereeTeamId: string | null, division: string, skillLevel: string): BracketMatch[] {
+function generateFirstRoundMatchesForCategory(
+  teams: TeamStanding[],
+  bracketSize: number,
+  tournamentId: string,
+  refereeTeamIds: string[],
+  division: string,
+  skillLevel: string
+): BracketMatch[] {
   const matches: BracketMatch[] = [];
+  const seededSlotOrder = generateSeedSlotOrder(bracketSize);
+  const slottedTeams = seededSlotOrder.map((seedNumber) => teams[seedNumber - 1] || null);
   const numFirstRoundMatches = bracketSize / 2;
-  
-  // Standard single-elimination seeding against the full bracket size:
-  // match 1 = seed 1 vs seed N, match 2 = seed 2 vs seed N-1, etc.
+  let refereeIndex = 0;
+
   for (let i = 0; i < numFirstRoundMatches; i++) {
-    const highSeedNumber = i + 1;
-    const lowSeedNumber = bracketSize - i;
-    const higherSeed = highSeedNumber <= teams.length ? teams[highSeedNumber - 1] : null;
-    const lowerSeed = lowSeedNumber <= teams.length ? teams[lowSeedNumber - 1] : null;
-    
+    const higherSeed = slottedTeams[i * 2] || null;
+    const lowerSeed = slottedTeams[i * 2 + 1] || null;
+    const hasPlayableMatch = Boolean(higherSeed && lowerSeed);
+    const refereeTeamId = hasPlayableMatch && refereeTeamIds.length > 0
+      ? refereeTeamIds[refereeIndex++ % refereeTeamIds.length]
+      : null;
+
     if (higherSeed || lowerSeed) {
       matches.push({
         tournament_id: tournamentId,
@@ -409,7 +426,7 @@ function generateFirstRoundMatchesForCategory(teams: TeamStanding[], bracketSize
         match_number: i + 1,
         team1_id: higherSeed?.teamId || null,
         team2_id: lowerSeed?.teamId || null,
-        referee_team_id: higherSeed && lowerSeed ? refereeTeamId : null,
+        referee_team_id: refereeTeamId,
         scheduled_time: null,
         court_number: (i % 4) + 1,
         tournament_phase: 'playoffs',
@@ -426,18 +443,17 @@ function generateFirstRoundMatchesForCategory(teams: TeamStanding[], bracketSize
   return matches;
 }
 
-function findThirdPlaceTeamForCategory(
+function findRefereeCandidatesForCategory(
   poolStandings: Record<string, TeamStanding[]>, 
   advancingTeams: TeamStanding[], 
   division: string, 
   skillLevel: string,
   allTeamLookup: Record<string, { name: string; skill_level: string; division: string }>
-): TeamStanding | null {
-  // Get all teams from pools that match this category, sorted by their overall standing
+): TeamStanding[] {
   const categoryTeams: TeamStanding[] = [];
-  
-  Object.values(poolStandings).forEach(standings => {
-    standings.forEach(team => {
+
+  Object.values(poolStandings).forEach((standings) => {
+    standings.forEach((team) => {
       const teamInfo = allTeamLookup[team.teamId];
       if (teamInfo?.division === division && teamInfo?.skill_level === skillLevel) {
         categoryTeams.push(team);
@@ -445,22 +461,19 @@ function findThirdPlaceTeamForCategory(
     });
   });
 
-  // Sort all teams by their pool position and overall record
   categoryTeams.sort((a, b) => {
-    // Find pool position for each team
-    const aPoolPosition = Object.values(poolStandings).find(pool => 
-      pool.some(team => team.teamId === a.teamId)
-    )?.findIndex(team => team.teamId === a.teamId) || 0;
-    
-    const bPoolPosition = Object.values(poolStandings).find(pool => 
-      pool.some(team => team.teamId === b.teamId)
-    )?.findIndex(team => team.teamId === b.teamId) || 0;
+    const aPoolPosition = Object.values(poolStandings).find((pool) =>
+      pool.some((team) => team.teamId === a.teamId)
+    )?.findIndex((team) => team.teamId === a.teamId) || 0;
+
+    const bPoolPosition = Object.values(poolStandings).find((pool) =>
+      pool.some((team) => team.teamId === b.teamId)
+    )?.findIndex((team) => team.teamId === b.teamId) || 0;
 
     if (aPoolPosition !== bPoolPosition) {
       return aPoolPosition - bPoolPosition;
     }
 
-    // Then by overall record
     if (a.winPercentage !== b.winPercentage) {
       return b.winPercentage - a.winPercentage;
     }
@@ -470,9 +483,25 @@ function findThirdPlaceTeamForCategory(
     return b.setsWon - a.setsWon;
   });
 
-  // Find the first team that didn't advance (3rd place in this category)
-  const advancingTeamIds = new Set(advancingTeams.map(team => team.teamId));
-  return categoryTeams.find(team => !advancingTeamIds.has(team.teamId)) || null;
+  const advancingTeamIds = new Set(advancingTeams.map((team) => team.teamId));
+  return categoryTeams.filter((team) => !advancingTeamIds.has(team.teamId));
+}
+
+function generateSeedSlotOrder(bracketSize: number): number[] {
+  if (bracketSize <= 1) {
+    return [1];
+  }
+
+  let order = [1, 2];
+  let currentSize = 2;
+
+  while (currentSize < bracketSize) {
+    const nextSize = currentSize * 2;
+    order = order.flatMap((seed) => [seed, nextSize + 1 - seed]);
+    currentSize = nextSize;
+  }
+
+  return order;
 }
 
 function autoAdvanceByeTeams(matches: BracketMatch[]) {
