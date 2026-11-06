@@ -506,9 +506,11 @@ function generateSeedSlotOrder(bracketSize: number): number[] {
 
 function autoAdvanceByeTeams(matches: BracketMatch[]) {
   const matchLookup = new Map(matches.map((match) => [`${match.round_number}-${match.match_number}`, match]));
-  const orderedMatches = [...matches].sort((a, b) => a.round_number - b.round_number || a.match_number - b.match_number);
+  const firstRoundMatches = matches
+    .filter((match) => match.round_number === 1)
+    .sort((a, b) => a.match_number - b.match_number);
 
-  orderedMatches.forEach((match) => {
+  firstRoundMatches.forEach((match) => {
     const hasTeam1 = Boolean(match.team1_id);
     const hasTeam2 = Boolean(match.team2_id);
 
