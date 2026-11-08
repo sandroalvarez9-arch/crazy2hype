@@ -53,6 +53,25 @@ export function TournamentCreationWizard() {
     },
   });
 
+  const checkStripeStatus = useCallback(async () => {
+    if (!user) return;
+
+    try {
+      const { data } = await supabase
+        .from('profiles')
+        .select('stripe_connected, stripe_charges_enabled')
+        .eq('user_id', user.id)
+        .single();
+
+      if (data?.stripe_connected && data?.stripe_charges_enabled) {
+        setStripeConnected(true);
+        localStorage.setItem(STRIPE_CONNECTED_KEY, 'true');
+      }
+    } catch (error) {
+      console.error('Error checking Stripe status:', error);
+    }
+  }, [user]);
+
   // Load draft and Stripe status
   useEffect(() => {
     const draft = localStorage.getItem(DRAFT_KEY);
@@ -91,25 +110,6 @@ export function TournamentCreationWizard() {
     });
     return () => subscription.unsubscribe();
   }, [form]);
-
-  const checkStripeStatus = useCallback(async () => {
-    if (!user) return;
-
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('stripe_connected, stripe_charges_enabled')
-        .eq('user_id', user.id)
-        .single();
-
-      if (data?.stripe_connected && data?.stripe_charges_enabled) {
-        setStripeConnected(true);
-        localStorage.setItem(STRIPE_CONNECTED_KEY, 'true');
-      }
-    } catch (error) {
-      console.error('Error checking Stripe status:', error);
-    }
-  }, [user]);
 
   const connectStripe = async () => {
     if (!user) return;
@@ -223,6 +223,7 @@ export function TournamentCreationWizard() {
           organizer_id: user.id,
           max_teams: maxTeams,
           status: (stripeConnected || skipStripe) && values.entry_fee > 0 ? 'open' : (values.entry_fee === 0 ? 'open' : 'draft'),
+          published: (stripeConnected || skipStripe || values.entry_fee === 0),
         }])
         .select()
         .single();

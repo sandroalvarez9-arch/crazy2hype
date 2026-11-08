@@ -64,6 +64,11 @@ interface Match {
   winner: { name: string } | null;
 }
 
+interface PublicTeamNameRow {
+  id: string;
+  name: string;
+}
+
 const TournamentPublicView = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -117,20 +122,43 @@ const TournamentPublicView = () => {
       if (teamsError) throw teamsError;
       setTeams(teamsData || []);
 
-      // Fetch matches
+      // Fetch matches without view joins first, then decorate names from teams_public.
+      // The public teams view does not own the matches foreign keys, so direct join syntax
+      // against teams_public can fail in Supabase schema cache.
       const { data: matchesData, error: matchesError } = await supabase
         .from('matches')
-        .select(`
-          *,
-          team1:teams_public!matches_team1_id_fkey(name),
-          team2:teams_public!matches_team2_id_fkey(name),
-          winner:teams_public!matches_winner_id_fkey(name)
-        `)
+        .select('*')
         .eq('tournament_id', id)
         .order('scheduled_time', { ascending: true });
 
       if (matchesError) throw matchesError;
-      setMatches(matchesData || []);
+
+      const teamIds = Array.from(new Set(
+        (matchesData || [])
+          .flatMap((match) => [match.team1_id, match.team2_id, match.winner_id])
+          .filter((value): value is string => Boolean(value))
+      ));
+
+      let teamNameMap = new Map<string, string>();
+      if (teamIds.length > 0) {
+        const { data: publicTeams, error: publicTeamsError } = await supabase
+          .from('teams_public')
+          .select('id, name')
+          .in('id', teamIds);
+
+        if (publicTeamsError) throw publicTeamsError;
+
+        teamNameMap = new Map((publicTeams || []).map((team: PublicTeamNameRow) => [team.id, team.name]));
+      }
+
+      const decoratedMatches: Match[] = (matchesData || []).map((match: any) => ({
+        ...match,
+        team1: match.team1_id ? { name: teamNameMap.get(match.team1_id) || 'TBD' } : null,
+        team2: match.team2_id ? { name: teamNameMap.get(match.team2_id) || 'TBD' } : null,
+        winner: match.winner_id ? { name: teamNameMap.get(match.winner_id) || 'TBD' } : null,
+      }));
+
+      setMatches(decoratedMatches);
     } catch (error) {
       console.error('Error fetching public tournament data:', error);
     } finally {

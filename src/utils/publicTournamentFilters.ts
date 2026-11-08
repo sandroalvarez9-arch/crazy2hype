@@ -1,24 +1,7 @@
 export interface PublicTournamentLike {
-  title?: string | null;
-  description?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   status?: string | null;
-}
-
-const TEST_TOURNAMENT_PATTERNS = [
-  /\bqa\b/i,
-  /\be2e\b/i,
-  /\btest(?:ing)?\b/i,
-  /vegapunk/i,
-  /automated/i,
-  /local flow/i,
-  /robust/i,
-];
-
-export function isLikelyTestTournament(tournament: PublicTournamentLike): boolean {
-  const haystack = `${tournament.title || ''} ${tournament.description || ''}`.trim();
-  return TEST_TOURNAMENT_PATTERNS.some((pattern) => pattern.test(haystack));
 }
 
 export function isUpcomingOrInProgressTournament(tournament: PublicTournamentLike, now = new Date()): boolean {
@@ -31,5 +14,5 @@ export function isUpcomingOrInProgressTournament(tournament: PublicTournamentLik
 }
 
 export function shouldShowOnPublicTournamentLists(tournament: PublicTournamentLike, now = new Date()): boolean {
-  return !isLikelyTestTournament(tournament) && isUpcomingOrInProgressTournament(tournament, now);
+  return isUpcomingOrInProgressTournament(tournament, now);
 }
