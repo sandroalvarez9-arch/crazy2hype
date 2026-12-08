@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import Layout from "@/components/Layout";
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
-import { TournamentCreationWizard } from "./components/TournamentCreationWizard";
+import CreateTournament from "./pages/CreateTournament";
 import TournamentDetails from "./pages/TournamentDetails";
 import TournamentManagement from "./pages/TournamentManagement";
 import Tournaments from "./pages/Tournaments";
@@ -150,7 +150,7 @@ const App = () => (
             } />
             <Route path="/create-tournament" element={
               <ProtectedRoute>
-                <TournamentCreationWizard />
+                <CreateTournament />
               </ProtectedRoute>
             } />
             <Route path="/tournaments" element={

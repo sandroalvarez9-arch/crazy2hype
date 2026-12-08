@@ -22,6 +22,7 @@ interface TournamentCardProps {
   tournament: Tournament;
   featured?: boolean;
   className?: string;
+  hrefOverride?: string;
 }
 
 const getTeamCount = (t: Tournament) => {
@@ -31,7 +32,7 @@ const getTeamCount = (t: Tournament) => {
   return teams.length;
 };
 
-const TournamentCard = ({ tournament, featured = false, className = '' }: TournamentCardProps) => {
+const TournamentCard = ({ tournament, featured = false, className = '', hrefOverride }: TournamentCardProps) => {
   const teamCount = getTeamCount(tournament);
   const fillPct = Math.min(100, Math.round((teamCount / Math.max(1, tournament.max_teams)) * 100));
   const spotsLeft = Math.max(0, tournament.max_teams - teamCount);
@@ -74,7 +75,7 @@ const TournamentCard = ({ tournament, featured = false, className = '' }: Tourna
         day: 'numeric',
       })
     : null;
-  const primaryHref = statusKey === 'live' ? `/tournament/${tournament.id}/live` : `/tournament/${tournament.id}`;
+  const primaryHref = hrefOverride || (statusKey === 'live' ? `/tournament/${tournament.id}/live` : `/tournament/${tournament.id}`);
 
   return (
     <Link

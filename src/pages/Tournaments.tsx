@@ -33,6 +33,21 @@ interface Tournament {
   distance?: number;
 }
 
+const getTournamentFeedErrorMessage = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error || '');
+  const normalized = message.toLowerCase();
+
+  if (
+    normalized.includes('failed to fetch') ||
+    normalized.includes('err_name_not_resolved') ||
+    normalized.includes('networkerror')
+  ) {
+    return 'Tournament service is temporarily unavailable. Please try again shortly.';
+  }
+
+  return 'Failed to fetch tournaments. Please try again.';
+};
+
 // Function to calculate distance between two coordinates using Haversine formula
 const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
   const R = 6371; // Radius of the Earth in kilometers
@@ -83,6 +98,7 @@ const Tournaments = ({ showMyTournaments = false }: { showMyTournaments?: boolea
   const [manualLoading, setManualLoading] = useState(false);
   const [isIframe, setIsIframe] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
   const requestedRef = useRef(false);
   const isMobile = useIsMobile();
@@ -121,11 +137,13 @@ const checkAndRequestLocation = async (manual = false) => {
 
   if (!('geolocation' in navigator)) {
     setLocationPermission('unsupported');
-    toast({
-      title: 'Location unavailable',
-      description: 'Geolocation is not supported by your browser.',
-      variant: 'default',
-    });
+    if (manual) {
+      toast({
+        title: 'Location unavailable',
+        description: 'Geolocation is not supported by your browser.',
+        variant: 'default',
+      });
+    }
     return;
   }
 
@@ -133,11 +151,6 @@ const checkAndRequestLocation = async (manual = false) => {
   setIsIframe(iframe);
   if (iframe && !manual) {
     setLocationPermission('blocked');
-    toast({
-      title: 'Location blocked in preview',
-      description: 'Browsers often block geolocation inside iframes. Use the city/ZIP field instead.',
-      variant: 'default',
-    });
     return;
   }
 
@@ -145,7 +158,9 @@ const checkAndRequestLocation = async (manual = false) => {
     const perm = await navigator.permissions?.query({ name: 'geolocation' as PermissionName });
     if (perm) setLocationPermission(perm.state);
     if (perm?.state === 'denied') {
-      toast({ title: 'Location denied', description: 'Please allow location or use the city/ZIP field.', variant: 'default' });
+      if (manual) {
+        toast({ title: 'Location denied', description: 'Please allow location or use the city/ZIP field.', variant: 'default' });
+      }
       return;
     }
 
@@ -156,12 +171,15 @@ const checkAndRequestLocation = async (manual = false) => {
     localStorage.setItem('userLocation', JSON.stringify({ ...loc, ts: Date.now() }));
   } catch (err: any) {
     setLocationPermission('denied');
-    const msg = err?.message?.includes('timeout') ? 'Location request timed out.' : 'Unable to get your location.';
-    toast({ title: 'Location error', description: `${msg} You can enter a city or ZIP instead.`, variant: 'default' });
+    if (manual) {
+      const msg = err?.message?.includes('timeout') ? 'Location request timed out.' : 'Unable to get your location.';
+      toast({ title: 'Location error', description: `${msg} You can enter a city or ZIP instead.`, variant: 'default' });
+    }
   }
 };
 
-// On mount: restore cached location and try one-time geolocation
+// On mount: restore cached location only.
+// Avoid auto-requesting geolocation on page load; ask only when the user explicitly chooses it.
 useEffect(() => {
   try {
     const cached = localStorage.getItem('userLocation');
@@ -172,7 +190,6 @@ useEffect(() => {
       }
     }
   } catch {}
-  checkAndRequestLocation();
 }, []);
 
 
@@ -182,6 +199,8 @@ useEffect(() => {
 
   const fetchTournaments = async () => {
     try {
+      setLoading(true);
+      setFetchError(null);
       let data: any[] = [];
       let error: any = null;
 
@@ -206,19 +225,26 @@ useEffect(() => {
         
         // Fetch team counts for each tournament
         const tournamentIds = (result.data || []).map((t: any) => t.id);
-        const teamsResult = await supabase
+        const teamsResult = tournamentIds.length === 0
+          ? { data: [], error: null }
+          : await supabase
           .from('teams_public')
           .select('tournament_id')
           .in('tournament_id', tournamentIds);
-        
+
+        if (teamsResult.error) {
+          console.error('Error fetching public team counts:', teamsResult.error);
+        }
+
         const teamCounts = new Map<string, number>();
         (teamsResult.data || []).forEach((t: any) => {
           teamCounts.set(t.tournament_id, (teamCounts.get(t.tournament_id) || 0) + 1);
         });
         
-        // Filter public lists down to real, still-relevant tournaments
+        // Filter public lists down to real, still-relevant tournaments.
+        // Keep this aligned with the homepage so both surfaces show the same events.
         data = (result.data || [])
-          .filter((t: any) => t.status === 'open' && shouldShowOnPublicTournamentLists(t))
+          .filter((t: any) => shouldShowOnPublicTournamentLists(t))
           .map((t: any) => ({
             ...t,
             teams: [{ count: teamCounts.get(t.id) || 0 }]
@@ -229,7 +255,10 @@ useEffect(() => {
 
 let tournamentsWithDistance = (data?.map((tournament) => ({
   ...tournament,
-  teams: tournament.teams ? [{ count: tournament.teams.length }] : [{ count: 0 }],
+  teams:
+    tournament.teams && tournament.teams.length > 0
+      ? [{ count: tournament.teams[0]?.count ?? tournament.teams.length }]
+      : [{ count: 0 }],
 })) || []) as Tournament[];
 
 // If we have user location, calculate distances and sort by proximity
@@ -263,10 +292,14 @@ if (userLocation && tournamentsWithDistance.length > 0) {
 
 setTournaments(tournamentsWithDistance);
     } catch (error) {
+      const message = getTournamentFeedErrorMessage(error);
       console.error('Error fetching tournaments:', error);
+      setTournaments([]);
+      setFilteredTournaments([]);
+      setFetchError(message);
       toast({
         title: "Error",
-        description: "Failed to fetch tournaments. Please try again.",
+        description: message,
         variant: "destructive"
       });
     } finally {
@@ -363,7 +396,9 @@ setTournaments(tournamentsWithDistance);
           {showMyTournaments ? 'My tournaments' : 'Browse tournaments'}
         </h1>
         <p className="text-muted-foreground">
-          {showMyTournaments
+          {fetchError
+            ? 'Tournament feed currently unavailable'
+            : showMyTournaments
             ? `${filteredTournaments.length} of ${tournaments.length} tournaments you've created`
             : userLocation
             ? `${filteredTournaments.length} tournaments sorted by distance`
@@ -427,10 +462,23 @@ setTournaments(tournamentsWithDistance);
             <div key={i} className="bg-surface-raised border border-white/5 rounded-2xl h-64 animate-pulse" />
           ))}
         </div>
+      ) : fetchError ? (
+        <div className="bg-surface-raised border border-destructive/30 rounded-2xl p-12 text-center">
+          <Trophy className="h-12 w-12 text-destructive mx-auto mb-4" />
+          <p className="font-semibold mb-2">Could not load tournaments</p>
+          <p className="text-muted-foreground mb-6">{fetchError}</p>
+          <Button variant="outline" onClick={fetchTournaments}>
+            Retry
+          </Button>
+        </div>
       ) : filteredTournaments.length > 0 ? (
         <div className="grid gap-4 md:gap-5 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
           {filteredTournaments.map((t) => (
-            <TournamentCard key={t.id} tournament={t as any} />
+            <TournamentCard
+              key={t.id}
+              tournament={t as any}
+              hrefOverride={showMyTournaments ? `/tournament/${t.id}` : undefined}
+            />
           ))}
         </div>
       ) : tournaments.length > 0 ? (

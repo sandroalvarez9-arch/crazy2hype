@@ -307,17 +307,37 @@ const TournamentDetails = () => {
     try {
       const { data, error } = await supabase
         .from('matches')
-        .select(`
-          *,
-          team1:teams!matches_team1_id_fkey(name),
-          team2:teams!matches_team2_id_fkey(name),
-          referee_team:teams!matches_referee_team_id_fkey(name)
-        `)
+        .select('*')
         .eq('tournament_id', id)
-        .order('scheduled_time');
+        .order('scheduled_time', { ascending: true });
 
       if (error) throw error;
-      setMatches(data || []);
+
+      const teamIds = Array.from(new Set(
+        (data || [])
+          .flatMap((match: any) => [match.team1_id, match.team2_id, match.referee_team_id, match.winner_id])
+          .filter((value: unknown): value is string => typeof value === 'string' && value.length > 0)
+      ));
+
+      let teamNameMap = new Map<string, string>();
+      if (teamIds.length > 0) {
+        const { data: teamsData, error: teamsError } = await supabase
+          .from('teams')
+          .select('id, name')
+          .in('id', teamIds);
+
+        if (teamsError) throw teamsError;
+        teamNameMap = new Map((teamsData || []).map((team) => [team.id, team.name]));
+      }
+
+      const decoratedMatches = (data || []).map((match: any) => ({
+        ...match,
+        team1: match.team1_id ? { name: teamNameMap.get(match.team1_id) || 'TBD' } : null,
+        team2: match.team2_id ? { name: teamNameMap.get(match.team2_id) || 'TBD' } : null,
+        referee_team: match.referee_team_id ? { name: teamNameMap.get(match.referee_team_id) || 'TBD' } : null,
+      }));
+
+      setMatches(decoratedMatches);
     } catch (error) {
       console.error('Error fetching matches:', error);
     }
